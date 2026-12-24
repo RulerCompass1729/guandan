@@ -1,5 +1,5 @@
 import type { Card } from './cards.js';
-import type { Game, Display, RoundResult } from './game.js';
+import type { Game, Display, RoundResult, Turn } from './game.js';
 import type { Pattern } from './rules.js';
 import type { Difficulty } from './policy.js';
 
@@ -23,7 +23,7 @@ export interface View {
   code: string; version: number; ruleVersion: string; stage: Stage; self: number;
   host: number; seats: SeatView[]; hand: Card[]; levels: number[]; level: number;
   round: number; roundId: string | null; turn: number; last: Display;
-  displays: Display[]; result: Result | null; notice: string;
+  displays: Display[]; history: Turn[]; result: Result | null; notice: string;
   difficulty: Difficulty;
   returnIds: number[]; tribute: { giver: number; receiver: number; card: Card; done: boolean }[];
 }

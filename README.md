@@ -2,9 +2,9 @@
 
 面向亲友的原生 Android 掼蛋，作者 **RulerCompass1729**。安装 APK 后可直接和三个电脑练习；多人连接同一服务，用八位桌号入座，空位由电脑补齐。
 
-**[下载安装包：Android 试玩版 0.4.0（约 2.8 MB）](https://github.com/RulerCompass1729/guandan/releases/download/v0.4.0/guandan-0.4.0.apk)** · [两分钟中文教程](https://github.com/RulerCompass1729/guandan/releases/download/v0.4.0/guandan-0.4.0-guide-zh.mp4) · [0.4.0 发布页](https://github.com/RulerCompass1729/guandan/releases/tag/v0.4.0)
+**[下载安装包：Android 试玩版 0.6.0（约 2.8 MB）](https://github.com/RulerCompass1729/guandan/releases/download/v0.6.0/guandan-0.6.0.apk)** · [两分钟中文教程（0.4.0 录制）](https://github.com/RulerCompass1729/guandan/releases/download/v0.4.0/guandan-0.4.0-guide-zh.mp4) · [0.6.0 发布页](https://github.com/RulerCompass1729/guandan/releases/tag/v0.6.0)
 
-下载后在安卓手机打开 `.apk` 安装，已有旧版可直接覆盖，无需卸载。从发布页查找时，展开下方 **Assets**，选择 `guandan-0.4.0.apk`。
+下载后在安卓手机打开 `.apk` 安装，已有旧版可直接覆盖，无需卸载。从发布页查找时，展开下方 **Assets**，选择 `guandan-0.6.0.apk`。
 
 **当前是本机试玩和模拟器联机阶段，尚未部署国内公网游戏服务。** 发布包不预填服务器，异地联机需要组织者提供可达的 HTTPS 服务。Mate 30 实机和长辈独立试用仍待验，模拟器结果不代表华为 ROM 已通过。
 
@@ -19,12 +19,16 @@
 - 点牌选择，再点取消；提示也只帮忙选牌，最后仍需点“确认出牌”。
 - 牌面采用经典花色点阵、J/Q/K人物与红黑Joker，保留大角标和红桃配牌标记。图案来源与许可见[SVG-cards](third_party/svg-cards/SOURCE.txt)。
 - 每副结束有简短胜败动画，遵循系统动画设置；“继续下一副”固定在底部。
+- 每家刚出的牌显示在自己座位旁，一轮结束后保留到下一手领出；点“出牌记录”按轮回看本副每一手，练习时查看期间电脑暂停。
+- 练习时电脑出牌默认约1.5秒一手，牌桌右上角“⋯”→“电脑出牌速度”可改快或慢。
+- 大字排列下长按一张牌可拖到别处，选中多张会一起挪；选中后点“理牌”移到最前。紧凑排列不支持拖动。
+- 练习的每副牌自动存在本机（最多300副，联机牌局不记录、不上传）。“帮助”或“⋯”→“导出牌局记录”存成文件，再用`npm run build && node dist/tools/replay-log.js <文件> --policy`逐手复盘。
 - 暂时休息可点“代打”，回来点“接回”。关闭应用保留进度或联机座位；卸载、清除应用数据会移除凭据。
 - 联机服务只设置一次：帮助 → 设置亲友联机服务。组织者也可构建时预填地址，亲友无需自行配置。
 
 规则使用 `gd-2022-home-v1`，见[本桌规则](docs/rules.md)。支持对家合作、配牌解释、贡还与抗贡、升级过 A、断线恢复和动作去重。电脑为受限观测的规则策略，不调用外部大模型，未承诺棋力等级。陌生人匹配、商城和实时语音尚未实现。
 
-全中文配音与大字字幕的上手视频随 APK 一起放在 [Releases](https://github.com/RulerCompass1729/guandan/releases)。视频使用安卓模拟器的实际录屏与截图，按章节剪辑，配普通话合成解说，可暂停跟着操作；配音模型为 Apache-2.0 的 Kokoro-82M-v1.1-zh，出处与许可随视频附上。文字步骤见[新手上手](docs/getting-started.zh-CN.md)，策略与验证范围见[电脑难度](docs/ai-difficulty.md)。
+全中文配音与大字字幕的上手视频按 0.4.0 界面录制，放在 [0.4.0 发布页](https://github.com/RulerCompass1729/guandan/releases/tag/v0.4.0)。视频使用安卓模拟器的实际录屏与截图，按章节剪辑，配普通话合成解说，可暂停跟着操作；配音模型为 Apache-2.0 的 Kokoro-82M-v1.1-zh，出处与许可随视频附上。文字步骤见[新手上手](docs/getting-started.zh-CN.md)，策略与验证范围见[电脑难度](docs/ai-difficulty.md)。
 
 ## Android Studio 工程
 

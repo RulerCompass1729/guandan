@@ -18,7 +18,7 @@ for (let seed = firstSeed; seed < firstSeed + pairs; seed++) {
       const seat = game.turn, mode = modes[seat % 2], start = performance.now();
       const result = decide({ seat, hand: game.hands[seat], level: game.level,
         lead: game.last, counts: game.hands.map(h => h.length), finished: game.finish,
-        returning: false, difficulty: mode });
+        returning: false, difficulty: mode, played: game.played });
       const ms = performance.now() - start, timing = timings[mode] ??= { calls: 0, ms: 0, maxMs: 0 };
       timing.calls++; timing.ms += ms; timing.maxMs = Math.max(timing.maxMs, ms);
       move(game, seat, result.ids, result.patternId); assertConservation(game);

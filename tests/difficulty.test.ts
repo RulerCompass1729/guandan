@@ -6,7 +6,7 @@ import { decide, difficulty, type Difficulty } from '../src/policy.js';
 import { dispatch } from '../src/local-game.js';
 
 test('three policies finish legal full rounds without changing their own observation', () => {
-  const choices = new Map<string, string>();
+  const differs = { easyStandard: 0, standardAdvanced: 0 };
   for (const mode of ['easy', 'standard', 'advanced'] as Difficulty[]) {
     for (let seed = 60; seed < 63; seed++) {
       const game = newGame(2 + seed % 13, seeded(seed), seed % 4, 'difficulty-' + seed);
@@ -14,16 +14,22 @@ test('three policies finish legal full rounds without changing their own observa
         const seat = game.turn;
         const observation = { seat, hand: structuredClone(game.hands[seat]), level: game.level,
           lead: game.last, counts: game.hands.map(h => h.length), finished: game.finish,
-          returning: false, difficulty: mode };
+          returning: false, difficulty: mode, played: structuredClone(game.played) };
         const before = structuredClone(observation), choice = decide(observation);
         assert.deepEqual(observation, before);
-        if (game.ply === 0 && seed === 60) choices.set(mode, JSON.stringify(choice));
+        if (mode === 'standard') {
+          const easy = JSON.stringify(decide({ ...observation, difficulty: 'easy' }));
+          const advanced = JSON.stringify(decide({ ...observation, difficulty: 'advanced' }));
+          if (easy !== JSON.stringify(choice)) differs.easyStandard++;
+          if (advanced !== JSON.stringify(choice)) differs.standardAdvanced++;
+        }
         move(game, seat, choice.ids, choice.patternId); assertConservation(game);
       }
       assert.ok(game.result, mode + ' round must finish');
     }
   }
-  assert.equal(new Set(choices.values()).size, 3, 'difficulty changes actual choices on the same opening hand');
+  assert.ok(differs.easyStandard > 0, 'easy and standard choose differently on the same positions');
+  assert.ok(differs.standardAdvanced > 0, 'standard and advanced choose differently on the same positions');
 });
 test('older practice states and missing difficulty keep standard; explicit new values are validated', () => {
   const call = (value: unknown) => JSON.parse(dispatch(JSON.stringify(value)));

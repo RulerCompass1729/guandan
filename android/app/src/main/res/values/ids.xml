@@ -173,4 +173,14 @@
     <item type="id" name="result_banner"/>
     <item type="id" name="result_message"/>
     <item type="id" name="played_card"/>
+    <item type="id" name="play_0"/>
+    <item type="id" name="play_1"/>
+    <item type="id" name="play_2"/>
+    <item type="id" name="play_3"/>
+    <item type="id" name="history_open"/>
+    <item type="id" name="history_list"/>
+    <item type="id" name="history_close"/>
+    <item type="id" name="last_trick"/>
+    <item type="id" name="tidy"/>
+    <item type="id" name="export_rounds"/>
 </resources>

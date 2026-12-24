@@ -1,5 +1,5 @@
 // Generated from shared rules; run node tools/build-native-engine.mjs
-// source-sha256: b8ab5ee5244df47eff4709edfc711e68eda3572e019a67be45a5975cd458e556
+// source-sha256: 56349ed09f679fb1b9f61bb59ad30cc65a55416d94bb4b9dcfff70051a23db5f
 "use strict";
 var GuandanOffline = (function() {
   var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -591,8 +591,11 @@ var GuandanOffline = (function() {
             take(sequence(start, 2).map(function(rank2) {
               return { rank: rank2, count: 3 };
             }));
+        var order = new Map(result.map(function(play, index) {
+          return [play, index];
+        }));
         return result.sort(function(a, b) {
-          return tier(a.pattern) - tier(b.pattern) || a.pattern.high - b.pattern.high || a.cards.length - b.cards.length;
+          return tier(a.pattern) - tier(b.pattern) || a.pattern.high - b.pattern.high || a.cards.length - b.cards.length || order.get(a) - order.get(b);
         });
       }
       function returnable(hand, level) {
@@ -731,7 +734,8 @@ var GuandanOffline = (function() {
           displays: [null, null, null, null],
           ply: 0,
           result: null,
-          tribute: null
+          tribute: null,
+          history: []
         };
       }
       function nextSeats(game, from) {
@@ -787,9 +791,23 @@ var GuandanOffline = (function() {
         game.responders = [];
         return true;
       }
-      function move(game, seat, ids, declaration) {
+      function record(game, seat, cards, pattern, auto) {
+        var previous = game.history[game.history.length - 1];
+        var opensTrick = game.last === null;
+        var trick = previous ? previous.trick : 0;
+        if (opensTrick)
+          trick++;
+        var turn = { seat: seat, trick: trick, cards: cards, pattern: pattern };
+        if (auto)
+          turn.auto = true;
+        game.history.push(turn);
+      }
+      function move(game, seat, ids, declaration, auto) {
         var _a;
         var _b, _c, _d, _e;
+        if (auto === void 0) {
+          auto = false;
+        }
         if (game.result || ((_b = game.tribute) === null || _b === void 0 ? void 0 : _b.entries.some(function(x) {
           return !x.returned;
         })))
@@ -799,6 +817,7 @@ var GuandanOffline = (function() {
         if (ids === null) {
           if (!game.last)
             throw new RuleError("MUST_LEAD", "\u8FD9\u4E00\u624B\u7531\u4F60\u5148\u51FA\uFF0C\u4E0D\u80FD\u4E0D\u8981");
+          record(game, seat, [], null, auto);
           game.displays[seat] = { seat: seat, pass: true };
           game.responders.shift();
           game.ply++;
@@ -839,6 +858,7 @@ var GuandanOffline = (function() {
         if (!(0, rules_js_1.beats)(p, (_e = (_d = game.last) === null || _d === void 0 ? void 0 : _d.pattern) !== null && _e !== void 0 ? _e : null))
           throw new RuleError("TOO_SMALL", "\u8FD9\u624B\u724C\u538B\u4E0D\u8FC7\uFF0C\u8BF7\u91CD\u9009\u6216\u70B9\u4E0D\u8981");
         var played = { seat: seat, cards: ordered(cards, p, game.level), pattern: p };
+        record(game, seat, played.cards, p, auto);
         game.hands[seat] = game.hands[seat].filter(function(c) {
           return !ids.includes(c.id);
         });
@@ -974,6 +994,15 @@ var GuandanOffline = (function() {
         }
         return ar;
       };
+      var __spreadArray = exports && exports.__spreadArray || function(to, from, pack) {
+        if (pack || arguments.length === 2) for (var i = 0, l = from.length, ar; i < l; i++) {
+          if (ar || !(i in from)) {
+            if (!ar) ar = Array.prototype.slice.call(from, 0, i);
+            ar[i] = from[i];
+          }
+        }
+        return to.concat(ar || Array.prototype.slice.call(from));
+      };
       Object.defineProperty(exports, "__esModule", { value: true });
       exports.isDifficulty = isDifficulty;
       exports.difficulty = difficulty;
@@ -986,117 +1015,578 @@ var GuandanOffline = (function() {
       function difficulty(value) {
         return isDifficulty(value) ? value : "standard";
       }
-      function remainingCost(hand) {
+      var STANDARD = {
+        counting: false,
+        urgentAt: 5,
+        criticalAt: 2,
+        passMargin: 0.15,
+        flexLong: 0.6,
+        flexMid: 0.4,
+        flexShort: 0.2,
+        leadBase: 0.6,
+        leadUrgent: 1,
+        leadCritical: 1,
+        leadClose: 0.7,
+        bigPenalty: 0.5,
+        leadSpend: 1,
+        leadDanger: 2,
+        wildValue: 0.5
+      };
+      var ADVANCED = {
+        counting: true,
+        urgentAt: 7,
+        criticalAt: 2,
+        passMargin: 0.15,
+        flexLong: 0.6,
+        flexMid: 0.4,
+        flexShort: 0.2,
+        leadBase: 0.9,
+        leadUrgent: 1,
+        leadCritical: 1,
+        leadClose: 0.7,
+        bigPenalty: 0.5,
+        leadSpend: 1,
+        leadDanger: 2,
+        wildValue: 0.5
+      };
+      var EASY = {
+        counting: false,
+        urgentAt: 3,
+        criticalAt: 1,
+        passMargin: 0.15,
+        flexLong: 0.6,
+        flexMid: 0.4,
+        flexShort: 0.2,
+        leadBase: 0.3,
+        leadUrgent: 1,
+        leadCritical: 2,
+        leadClose: 0.7,
+        bigPenalty: 0.5,
+        leadSpend: 0,
+        leadDanger: 0,
+        wildValue: 0.5
+      };
+      var RUNS = [
+        { kind: "steel", width: 2, size: 3 },
+        { kind: "pairs", width: 3, size: 2 },
+        { kind: "straight", width: 5, size: 1 }
+      ];
+      var SINGLE_CONTROL = { 17: 1, 16: 0.85, 15: 0.65, 14: 0.35, 13: 0.15 };
+      var PAIR_CONTROL = { 17: 1, 16: 0.9, 15: 0.7, 14: 0.45, 13: 0.2 };
+      var TRIPLE_CONTROL = { 15: 0.7, 14: 0.5, 13: 0.3, 12: 0.15 };
+      var BIG = 0.6;
+      var HOLD_BASE = { single: 0.1, pair: 0.15, triple: 0.3, fullhouse: 0.35, straight: 0.35, pairs: 0.4, steel: 0.45 };
+      function runRanks(start, width) {
+        var ranks = [];
+        for (var i = 0; i < width; i++) {
+          var rank = start + i;
+          ranks.push(rank === 1 ? 14 : rank);
+        }
+        return ranks;
+      }
+      function takeBombs(counts, level, combos) {
+        if (counts[16] === 2 && counts[17] === 2) {
+          counts[16] = 0;
+          counts[17] = 0;
+          combos.push({ kind: "rocket", high: 100, size: 4 });
+        }
+        for (var rank = 2; rank <= 14; rank++) {
+          if (counts[rank] >= 4) {
+            combos.push({ kind: "bomb", high: (0, cards_js_1.point)(rank, level), size: counts[rank] });
+            counts[rank] = 0;
+          }
+        }
+      }
+      function takeRuns(counts, combos, onlySingles) {
         var e_1, _a;
-        var original = Array(18).fill(0);
+        var _loop_1 = function(run2) {
+          var e_2, _b;
+          for (var start = 1; start <= 15 - run2.width; start++) {
+            var ranks = runRanks(start, run2.width);
+            while (ranks.every(function(rank2) {
+              return counts[rank2] >= run2.size;
+            })) {
+              if (onlySingles && run2.size === 1) {
+                var loose = ranks.filter(function(rank2) {
+                  return counts[rank2] === 1;
+                }).length;
+                if (loose < 3)
+                  break;
+              }
+              try {
+                for (var ranks_1 = (e_2 = void 0, __values(ranks)), ranks_1_1 = ranks_1.next(); !ranks_1_1.done; ranks_1_1 = ranks_1.next()) {
+                  var rank = ranks_1_1.value;
+                  counts[rank] -= run2.size;
+                }
+              } catch (e_2_1) {
+                e_2 = { error: e_2_1 };
+              } finally {
+                try {
+                  if (ranks_1_1 && !ranks_1_1.done && (_b = ranks_1.return)) _b.call(ranks_1);
+                } finally {
+                  if (e_2) throw e_2.error;
+                }
+              }
+              combos.push({ kind: run2.kind, high: start + run2.width - 1, size: run2.width * run2.size });
+            }
+          }
+        };
         try {
-          for (var hand_1 = __values(hand), hand_1_1 = hand_1.next(); !hand_1_1.done; hand_1_1 = hand_1.next()) {
-            var card = hand_1_1.value;
-            original[card.rank]++;
+          for (var RUNS_1 = __values(RUNS), RUNS_1_1 = RUNS_1.next(); !RUNS_1_1.done; RUNS_1_1 = RUNS_1.next()) {
+            var run = RUNS_1_1.value;
+            _loop_1(run);
           }
         } catch (e_1_1) {
           e_1 = { error: e_1_1 };
         } finally {
           try {
-            if (hand_1_1 && !hand_1_1.done && (_a = hand_1.return)) _a.call(hand_1);
+            if (RUNS_1_1 && !RUNS_1_1.done && (_a = RUNS_1.return)) _a.call(RUNS_1);
           } finally {
             if (e_1) throw e_1.error;
           }
         }
-        var best = Infinity;
-        var _loop_1 = function(order2) {
-          var e_2, _b;
-          var counts = original.slice();
-          var turns = 0;
-          var groups = function() {
-            for (var rank2 = 2; rank2 <= 14; rank2++)
-              if (counts[rank2] >= 4) {
-                counts[rank2] = 0;
-                turns++;
-              }
-          };
-          if (counts[16] === 2 && counts[17] === 2) {
-            counts[16] = counts[17] = 0;
-            turns++;
+      }
+      function takeRest(counts, level, combos) {
+        var e_3, _a;
+        var triples = [];
+        var pairs = [];
+        for (var rank = 2; rank <= 17; rank++) {
+          if (rank === 15)
+            continue;
+          var high = (0, cards_js_1.point)(rank, level);
+          while (rank <= 14 && counts[rank] >= 3) {
+            counts[rank] -= 3;
+            triples.push({ kind: "triple", high: high, size: 3 });
           }
-          if (order2 === 1)
-            groups();
-          var _loop_2 = function(width2, size2) {
-            var _loop_4 = function(start2) {
-              var e_3, _f;
-              var ranks = Array.from({ length: width2 }, function(_, i) {
-                return start2 + i === 1 ? 14 : start2 + i;
-              });
-              while (ranks.every(function(rank3) {
-                return counts[rank3] >= size2;
-              })) {
-                try {
-                  for (var ranks_1 = (e_3 = void 0, __values(ranks)), ranks_1_1 = ranks_1.next(); !ranks_1_1.done; ranks_1_1 = ranks_1.next()) {
-                    var rank2 = ranks_1_1.value;
-                    counts[rank2] -= size2;
-                  }
-                } catch (e_3_1) {
-                  e_3 = { error: e_3_1 };
-                } finally {
-                  try {
-                    if (ranks_1_1 && !ranks_1_1.done && (_f = ranks_1.return)) _f.call(ranks_1);
-                  } finally {
-                    if (e_3) throw e_3.error;
-                  }
-                }
-                turns++;
-              }
-            };
-            for (var start = 1; start <= 15 - width2; start++) {
-              _loop_4(start);
-            }
-          };
+          if (counts[rank] >= 2) {
+            counts[rank] -= 2;
+            pairs.push({ kind: "pair", high: high, size: 2 });
+          }
+          for (var n = 0; n < counts[rank]; n++)
+            combos.push({ kind: "single", high: high, size: 1 });
+          counts[rank] = 0;
+        }
+        pairs.sort(function(a, b) {
+          return a.high - b.high;
+        });
+        triples.sort(function(a, b) {
+          return a.high - b.high;
+        });
+        try {
+          for (var triples_1 = __values(triples), triples_1_1 = triples_1.next(); !triples_1_1.done; triples_1_1 = triples_1.next()) {
+            var triple = triples_1_1.value;
+            if (pairs.length && pairs[0].high <= 13) {
+              pairs.shift();
+              combos.push({ kind: "fullhouse", high: triple.high, size: 5 });
+            } else
+              combos.push(triple);
+          }
+        } catch (e_3_1) {
+          e_3 = { error: e_3_1 };
+        } finally {
           try {
-            for (var _c = (e_2 = void 0, __values([[2, 3], [3, 2], [5, 1]])), _d = _c.next(); !_d.done; _d = _c.next()) {
-              var _e = __read(_d.value, 2), width = _e[0], size = _e[1];
-              _loop_2(width, size);
+            if (triples_1_1 && !triples_1_1.done && (_a = triples_1.return)) _a.call(triples_1);
+          } finally {
+            if (e_3) throw e_3.error;
+          }
+        }
+        combos.push.apply(combos, __spreadArray([], __read(pairs), false));
+      }
+      function available(unseen, rank) {
+        if (rank > 14)
+          return unseen.natural[rank];
+        return unseen.natural[rank] + unseen.wilds;
+      }
+      function power(base, exponent) {
+        var result = 1;
+        for (var i = 0; i < exponent; i++)
+          result *= base;
+        return result;
+      }
+      function atLeast(copies, k, share) {
+        var below = 0;
+        var choose = 1;
+        for (var i = 0; i < k && i <= copies; i++) {
+          below += choose * power(share, i) * power(1 - share, copies - i);
+          choose = choose * (copies - i) / (i + 1);
+        }
+        return 1 - below;
+      }
+      function safeChance(combo, ctx) {
+        if (!ctx.unseen)
+          return null;
+        var need = 0;
+        if (combo.kind === "single")
+          need = 1;
+        else if (combo.kind === "pair")
+          need = 2;
+        else if (combo.kind === "triple" || combo.kind === "fullhouse")
+          need = 3;
+        if (!need)
+          return null;
+        var chance = 1;
+        for (var rank = 2; rank <= 17; rank++) {
+          if (rank === 15 || (0, cards_js_1.point)(rank, ctx.level) <= combo.high)
+            continue;
+          if (need === 3 && rank > 14)
+            continue;
+          var copies = available(ctx.unseen, rank);
+          if (need === 1 && rank !== ctx.level && rank <= 14)
+            copies = ctx.unseen.natural[rank];
+          chance *= 1 - atLeast(copies, need, ctx.opponentShare);
+        }
+        return chance;
+      }
+      function control(combo, ctx) {
+        var _a, _b, _c;
+        var value = 0;
+        if (combo.kind === "rocket")
+          return 1.4;
+        if (combo.kind === "bomb")
+          return (combo.size >= 6 ? 1.1 : combo.size === 5 ? 1 : 0.9) + combo.high * 2e-3;
+        if (combo.kind === "straightflush")
+          return 1.05;
+        if (combo.kind === "single")
+          value = (_a = SINGLE_CONTROL[combo.high]) !== null && _a !== void 0 ? _a : 0;
+        else if (combo.kind === "pair")
+          value = (_b = PAIR_CONTROL[combo.high]) !== null && _b !== void 0 ? _b : 0;
+        else if (combo.kind === "triple" || combo.kind === "fullhouse")
+          value = (_c = TRIPLE_CONTROL[combo.high]) !== null && _c !== void 0 ? _c : 0;
+        else if (combo.high >= 14)
+          value = 0.6;
+        else if (combo.high === 13)
+          value = 0.4;
+        else if (combo.high >= 11)
+          value = 0.2;
+        var safe = safeChance(combo, ctx);
+        if (safe !== null)
+          value = (value + safe) / 2;
+        return value;
+      }
+      function plan(hand, ctx) {
+        var e_4, _a;
+        var original = Array(18).fill(0);
+        var wilds = 0;
+        try {
+          for (var hand_1 = __values(hand), hand_1_1 = hand_1.next(); !hand_1_1.done; hand_1_1 = hand_1.next()) {
+            var card = hand_1_1.value;
+            if ((0, cards_js_1.wild)(card, ctx.level))
+              wilds++;
+            else
+              original[card.rank]++;
+          }
+        } catch (e_4_1) {
+          e_4 = { error: e_4_1 };
+        } finally {
+          try {
+            if (hand_1_1 && !hand_1_1.done && (_a = hand_1.return)) _a.call(hand_1);
+          } finally {
+            if (e_4) throw e_4.error;
+          }
+        }
+        var best = null;
+        var bestValue = -Infinity;
+        for (var variant = 0; variant < 4; variant++) {
+          var counts = original.slice();
+          var combos = [];
+          if (variant === 1) {
+            takeRuns(counts, combos, false);
+            takeBombs(counts, ctx.level, combos);
+          } else {
+            takeBombs(counts, ctx.level, combos);
+            if (variant === 0)
+              takeRuns(counts, combos, false);
+            if (variant === 3)
+              takeRuns(counts, combos, true);
+          }
+          takeRest(counts, ctx.level, combos);
+          var candidate = { combos: combos, wilds: wilds };
+          var value = handValue(candidate, ctx);
+          if (value > bestValue) {
+            best = candidate;
+            bestValue = value;
+          }
+        }
+        return best;
+      }
+      function handValue(p, ctx) {
+        var e_5, _a;
+        var value = -p.combos.length + p.wilds * ctx.profile.wildValue * ctx.controlWeight;
+        try {
+          for (var _b = __values(p.combos), _c = _b.next(); !_c.done; _c = _b.next()) {
+            var combo = _c.value;
+            value += control(combo, ctx) * ctx.controlWeight;
+            if (combo.kind === "single" && combo.high <= 10)
+              value -= 0.1;
+          }
+        } catch (e_5_1) {
+          e_5 = { error: e_5_1 };
+        } finally {
+          try {
+            if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
+          } finally {
+            if (e_5) throw e_5.error;
+          }
+        }
+        return value;
+      }
+      function unseenCards(obs) {
+        var e_6, _a;
+        if (!obs.played)
+          return null;
+        var natural = Array(18).fill(0);
+        for (var rank = 2; rank <= 14; rank++)
+          natural[rank] = 8;
+        natural[obs.level] = 6;
+        natural[16] = 2;
+        natural[17] = 2;
+        var wilds = 2;
+        try {
+          for (var _b = __values(__spreadArray(__spreadArray([], __read(obs.hand), false), __read(obs.played), false)), _c = _b.next(); !_c.done; _c = _b.next()) {
+            var card = _c.value;
+            if ((0, cards_js_1.wild)(card, obs.level))
+              wilds--;
+            else
+              natural[card.rank]--;
+          }
+        } catch (e_6_1) {
+          e_6 = { error: e_6_1 };
+        } finally {
+          try {
+            if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
+          } finally {
+            if (e_6) throw e_6.error;
+          }
+        }
+        return { natural: natural, wilds: wilds };
+      }
+      function context(obs, profile) {
+        var e_7, _a;
+        var nearest = Infinity;
+        for (var seat = 0; seat < 4; seat++) {
+          if (seat % 2 !== obs.seat % 2 && obs.counts[seat] > 0)
+            nearest = Math.min(nearest, obs.counts[seat]);
+        }
+        var urgent = nearest <= profile.urgentAt;
+        var flex = profile.flexShort;
+        if (urgent)
+          flex = 0;
+        else if (obs.hand.length >= 15)
+          flex = profile.flexLong;
+        else if (obs.hand.length >= 8)
+          flex = profile.flexMid;
+        var leadValue = profile.leadBase;
+        if (nearest <= profile.criticalAt)
+          leadValue = profile.leadCritical;
+        else if (urgent)
+          leadValue = profile.leadUrgent;
+        var unseen = profile.counting ? unseenCards(obs) : null;
+        var opponentShare = 0;
+        if (unseen) {
+          var total = unseen.wilds;
+          try {
+            for (var _b = __values(unseen.natural), _c = _b.next(); !_c.done; _c = _b.next()) {
+              var n = _c.value;
+              total += n;
             }
-          } catch (e_2_1) {
-            e_2 = { error: e_2_1 };
+          } catch (e_7_1) {
+            e_7 = { error: e_7_1 };
+          } finally {
+            try {
+              if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
+            } finally {
+              if (e_7) throw e_7.error;
+            }
+          }
+          var theirs = 0;
+          for (var seat = 0; seat < 4; seat++)
+            if (seat % 2 !== obs.seat % 2)
+              theirs += obs.counts[seat];
+          if (total > 0)
+            opponentShare = Math.min(1, theirs / total);
+        }
+        return {
+          level: obs.level,
+          unseen: unseen,
+          profile: profile,
+          opponentShare: opponentShare,
+          controlWeight: 1 + flex,
+          leadValue: leadValue,
+          bigPenalty: urgent ? 0 : profile.bigPenalty,
+          urgent: urgent
+        };
+      }
+      function holdChance(play, ctx) {
+        var _a;
+        if (play.pattern.kind === "rocket")
+          return 1;
+        if ((0, rules_js_1.tier)(play.pattern) > 0)
+          return 0.85;
+        var base = (_a = HOLD_BASE[play.pattern.kind]) !== null && _a !== void 0 ? _a : 0.3;
+        var combo = { kind: play.pattern.kind, high: play.pattern.high, size: play.cards.length };
+        return base + (1 - base) * control(combo, ctx);
+      }
+      function lastStop(obs) {
+        if (!obs.lead)
+          return false;
+        var leader = obs.lead.seat;
+        if (leader % 2 === obs.seat % 2 || obs.counts[leader] !== 1)
+          return false;
+        for (var seat = (obs.seat + 1) % 4; seat !== leader; seat = (seat + 1) % 4) {
+          if (seat % 2 === obs.seat % 2 && obs.counts[seat] > 0)
+            return false;
+        }
+        return true;
+      }
+      function playsLeft(p) {
+        return p.combos.length + (p.wilds && !p.combos.length ? 1 : 0);
+      }
+      function planned(obs, options, profile) {
+        var e_8, _a;
+        var ctx = context(obs, profile);
+        var before = plan(obs.hand, ctx);
+        var baseValue = handValue(before, ctx);
+        var leading = !obs.lead;
+        var moves = playsLeft(before);
+        var opponentCounts = [];
+        for (var seat = 0; seat < 4; seat++) {
+          if (seat % 2 !== obs.seat % 2 && obs.counts[seat] > 0)
+            opponentCounts.push(obs.counts[seat]);
+        }
+        var best = null;
+        var bestValue = -Infinity;
+        var bestKey = "";
+        var scored = /* @__PURE__ */ new Set();
+        var _loop_2 = function(play2) {
+          var e_9, _b;
+          var shape = [];
+          try {
+            for (var _c = (e_9 = void 0, __values(play2.cards)), _d = _c.next(); !_d.done; _d = _c.next()) {
+              var card = _d.value;
+              shape.push((0, cards_js_1.wild)(card, obs.level) ? "w" : String(card.rank));
+            }
+          } catch (e_9_1) {
+            e_9 = { error: e_9_1 };
           } finally {
             try {
               if (_d && !_d.done && (_b = _c.return)) _b.call(_c);
             } finally {
-              if (e_2) throw e_2.error;
+              if (e_9) throw e_9.error;
             }
           }
-          if (order2 === 0)
-            groups();
-          var _loop_3 = function(rank2) {
-            while (counts[rank2] >= 3) {
-              counts[rank2] -= 3;
-              turns++;
-              var pair = counts.findIndex(function(count, r) {
-                return r >= 2 && r !== rank2 && count >= 2;
-              });
-              if (pair >= 0)
-                counts[pair] -= 2;
-            }
-          };
-          for (var rank = 2; rank <= 14; rank++) {
-            _loop_3(rank);
+          shape.sort();
+          var signature = play2.pattern.id + "|" + shape.join(",");
+          if (scored.has(signature))
+            return "continue";
+          scored.add(signature);
+          var used = new Set(play2.cards.map(function(c) {
+            return c.id;
+          }));
+          var rest = obs.hand.filter(function(c) {
+            return !used.has(c.id);
+          });
+          var after = plan(rest, ctx);
+          var value = handValue(after, ctx) - baseValue;
+          var bomb = (0, rules_js_1.tier)(play2.pattern) > 0;
+          var played = { kind: play2.pattern.kind, high: play2.pattern.high, size: play2.cards.length };
+          if (rest.length) {
+            if (bomb)
+              value -= ctx.bigPenalty;
+            else if (control(played, ctx) >= BIG)
+              value -= ctx.bigPenalty / 2;
           }
-          for (var rank = 2; rank <= 17; rank++)
-            turns += Math.ceil(counts[rank] / 2);
-          var smallSingles = counts.reduce(function(n, count, rank2) {
-            return n + (rank2 >= 2 && rank2 <= 10 && count % 2 === 1 ? 1 : 0);
-          }, 0);
-          best = Math.min(best, turns * 12 + smallSingles * 2);
+          var leadWorth = ctx.leadValue;
+          if (moves <= 2)
+            leadWorth += profile.leadClose;
+          var hold = holdChance(play2, ctx);
+          value += leadWorth * hold;
+          if (leading) {
+            if (ctx.urgent && playsLeft(after) >= 2 && (bomb || control(played, ctx) >= BIG))
+              value -= profile.leadSpend;
+            var size = play2.cards.length;
+            if (opponentCounts.includes(size) && size <= 5)
+              value -= profile.leadDanger * (1 - hold);
+            value += size * 0.05 - play2.pattern.high * 0.01;
+          }
+          var key = play2.cards.map(function(c) {
+            return c.id;
+          }).sort(function(a, b) {
+            return a - b;
+          }).join(",") + "/" + play2.pattern.id;
+          if (value > bestValue || value === bestValue && key < bestKey) {
+            best = play2;
+            bestValue = value;
+            bestKey = key;
+          }
         };
-        for (var order = 0; order < 2; order++) {
-          _loop_1(order);
+        try {
+          for (var options_1 = __values(options), options_1_1 = options_1.next(); !options_1_1.done; options_1_1 = options_1.next()) {
+            var play = options_1_1.value;
+            _loop_2(play);
+          }
+        } catch (e_8_1) {
+          e_8 = { error: e_8_1 };
+        } finally {
+          try {
+            if (options_1_1 && !options_1_1.done && (_a = options_1.return)) _a.call(options_1);
+          } finally {
+            if (e_8) throw e_8.error;
+          }
+        }
+        if (!leading && !lastStop(obs) && (best === null || bestValue < profile.passMargin))
+          return { ids: null };
+        return { ids: best.cards.map(function(c) {
+          return c.id;
+        }), patternId: best.pattern.id };
+      }
+      function profileFor(obs) {
+        var mode = difficulty(obs.difficulty);
+        if (mode === "easy")
+          return EASY;
+        if (mode === "advanced")
+          return ADVANCED;
+        return STANDARD;
+      }
+      function chooseReturn(obs) {
+        var e_10, _a;
+        var ctx = context(obs, profileFor(obs));
+        var options = (0, rules_js_1.returnable)(obs.hand, obs.level);
+        var best = options[0];
+        var bestValue = -Infinity;
+        var tried = /* @__PURE__ */ new Set();
+        var _loop_3 = function(card2) {
+          if (tried.has(card2.rank))
+            return "continue";
+          tried.add(card2.rank);
+          var rest = obs.hand.filter(function(c) {
+            return c.id !== card2.id;
+          });
+          var value = handValue(plan(rest, ctx), ctx);
+          if (value > bestValue) {
+            best = card2;
+            bestValue = value;
+          }
+        };
+        try {
+          for (var options_2 = __values(options), options_2_1 = options_2.next(); !options_2_1.done; options_2_1 = options_2.next()) {
+            var card = options_2_1.value;
+            _loop_3(card);
+          }
+        } catch (e_10_1) {
+          e_10 = { error: e_10_1 };
+        } finally {
+          try {
+            if (options_2_1 && !options_2_1.done && (_a = options_2.return)) _a.call(options_2);
+          } finally {
+            if (e_10) throw e_10.error;
+          }
         }
         return best;
       }
       function decide(obs) {
         var _a, _b;
         if (obs.returning)
-          return { ids: [(0, rules_js_1.returnable)(obs.hand, obs.level)[0].id] };
+          return { ids: [chooseReturn(obs).id] };
         var options = (0, rules_js_1.legalPlays)(obs.hand, obs.level, (_b = (_a = obs.lead) === null || _a === void 0 ? void 0 : _a.pattern) !== null && _b !== void 0 ? _b : null);
         if (!options.length)
           return { ids: null };
@@ -1116,15 +1606,15 @@ var GuandanOffline = (function() {
           });
           var threatened = next !== void 0 && next % 2 !== obs.seat % 2 && ["single", "pair"].includes(obs.lead.pattern.kind) && obs.counts[next] === obs.lead.pattern.count;
           if (threatened) {
-            var blocks = options.filter(function(play2) {
-              return (0, rules_js_1.tier)(play2.pattern) === 0 && play2.pattern.kind === obs.lead.pattern.kind;
+            var blocks = options.filter(function(play) {
+              return (0, rules_js_1.tier)(play.pattern) === 0 && play.pattern.kind === obs.lead.pattern.kind;
             });
             blocks.sort(function(a, b) {
               return b.pattern.high - a.pattern.high || a.cards.filter(function(c) {
                 return (0, cards_js_1.wild)(c, obs.level);
               }).length - b.cards.filter(function(c) {
                 return (0, cards_js_1.wild)(c, obs.level);
-              }).length;
+              }).length || options.indexOf(a) - options.indexOf(b);
             });
             if (blocks.length)
               return { ids: blocks[0].cards.map(function(c) {
@@ -1133,77 +1623,7 @@ var GuandanOffline = (function() {
           }
           return { ids: null };
         }
-        var mode = difficulty(obs.difficulty);
-        if (mode === "easy") {
-          options.sort(function(a, b) {
-            return (0, rules_js_1.tier)(a.pattern) - (0, rules_js_1.tier)(b.pattern) || a.pattern.high - b.pattern.high || a.cards.length - b.cards.length || a.cards.map(function(c) {
-              return c.id;
-            }).join(",").localeCompare(b.cards.map(function(c) {
-              return c.id;
-            }).join(","));
-          });
-          var play = options[0];
-          return { ids: play.cards.map(function(c) {
-            return c.id;
-          }), patternId: play.pattern.id };
-        }
-        var danger = obs.counts.some(function(n, seat) {
-          return seat % 2 !== obs.seat % 2 && n > 0 && n <= 2;
-        });
-        var score = function(play2) {
-          var _a2;
-          var bomb = (0, rules_js_1.tier)(play2.pattern) > 0;
-          var value = play2.cards.length * (obs.lead ? 4 : 9) - play2.pattern.high * 0.7 - (bomb ? 70 : 0);
-          value -= play2.cards.filter(function(c) {
-            return (0, cards_js_1.wild)(c, obs.level);
-          }).length * 10;
-          if (danger && ((_a2 = obs.lead) === null || _a2 === void 0 ? void 0 : _a2.pattern.kind) === "single")
-            value += play2.pattern.high * 2;
-          if (obs.hand.length - play2.cards.length <= 2)
-            value += 20;
-          if (play2.cards.length === 1) {
-            var c_1 = play2.cards[0];
-            var groupSize = obs.hand.filter(function(x) {
-              return (0, cards_js_1.point)(x.rank, obs.level) === (0, cards_js_1.point)(c_1.rank, obs.level);
-            }).length;
-            if (groupSize > 1)
-              value -= groupSize * 5;
-          }
-          return value;
-        };
-        var advancedScore = function(play2) {
-          var used = new Set(play2.cards.map(function(c) {
-            return c.id;
-          })), rest = obs.hand.filter(function(c) {
-            return !used.has(c.id);
-          });
-          var bomb = (0, rules_js_1.tier)(play2.pattern) > 0;
-          var value = -remainingCost(rest) - play2.pattern.high * 0.35;
-          value -= play2.cards.filter(function(c) {
-            return (0, cards_js_1.wild)(c, obs.level);
-          }).length * 5;
-          if (bomb && rest.length > 2)
-            value -= danger ? 4 : 18;
-          if (danger && obs.lead && !bomb && ["single", "pair"].includes(obs.lead.pattern.kind))
-            value += play2.pattern.high * 2;
-          if (!obs.lead && danger && play2.cards.length <= 2)
-            value -= 15;
-          return value;
-        };
-        var ranked = options.map(function(play2) {
-          return { play: play2, value: mode === "advanced" ? advancedScore(play2) : score(play2) };
-        });
-        ranked.sort(function(a, b) {
-          return b.value - a.value || a.play.cards.map(function(c) {
-            return c.id;
-          }).join(",").localeCompare(b.play.cards.map(function(c) {
-            return c.id;
-          }).join(","));
-        });
-        options[0] = ranked[0].play;
-        return { ids: options[0].cards.map(function(c) {
-          return c.id;
-        }), patternId: options[0].pattern.id };
+        return planned(obs, options, profileFor(obs));
       }
     }
   });
@@ -1248,7 +1668,19 @@ var GuandanOffline = (function() {
         }
         return to.concat(ar || Array.prototype.slice.call(from));
       };
+      var __values = exports && exports.__values || function(o) {
+        var s = typeof Symbol === "function" && Symbol.iterator, m = s && o[s], i = 0;
+        if (m) return m.call(o);
+        if (o && typeof o.length === "number") return {
+          next: function() {
+            if (o && i >= o.length) o = void 0;
+            return { value: o && o[i++], done: !o };
+          }
+        };
+        throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
+      };
       Object.defineProperty(exports, "__esModule", { value: true });
+      exports.observe = observe;
       exports.dispatch = dispatch;
       var cards_js_1 = require_cards();
       var game_js_1 = require_game();
@@ -1310,6 +1742,7 @@ var GuandanOffline = (function() {
           turn: g.turn,
           last: g.last,
           displays: g.displays,
+          history: g.history,
           result: state.result,
           notice: state.notice,
           returnIds: state.stage === "tribute" && ((_c = g.tribute) === null || _c === void 0 ? void 0 : _c.entries.some(function(e) {
@@ -1322,8 +1755,7 @@ var GuandanOffline = (function() {
           })) !== null && _e !== void 0 ? _e : []
         };
       }
-      function observation(state, seat, returning) {
-        var g = state.game;
+      function observe(g, seat, returning, level) {
         return {
           seat: seat,
           hand: g.hands[seat],
@@ -1334,7 +1766,92 @@ var GuandanOffline = (function() {
           }),
           finished: g.finish,
           returning: returning,
-          difficulty: state.difficulty
+          difficulty: level,
+          played: g.played
+        };
+      }
+      function observation(state, seat, returning) {
+        return observe(state.game, seat, returning, state.difficulty);
+      }
+      function dealt(game) {
+        var e_1, _a, _b, e_2, _c;
+        var _d, _e;
+        var hands = game.hands.map(function(hand) {
+          return __spreadArray([], __read(hand), false);
+        });
+        try {
+          for (var _f = __values(game.history), _g = _f.next(); !_g.done; _g = _f.next()) {
+            var turn = _g.value;
+            (_b = hands[turn.seat]).push.apply(_b, __spreadArray([], __read(turn.cards), false));
+          }
+        } catch (e_1_1) {
+          e_1 = { error: e_1_1 };
+        } finally {
+          try {
+            if (_g && !_g.done && (_a = _f.return)) _a.call(_f);
+          } finally {
+            if (e_1) throw e_1.error;
+          }
+        }
+        var give = function(from, to, card) {
+          hands[from] = hands[from].filter(function(c) {
+            return c.id !== card.id;
+          });
+          hands[to].push(card);
+        };
+        try {
+          for (var _h = __values((_e = (_d = game.tribute) === null || _d === void 0 ? void 0 : _d.entries) !== null && _e !== void 0 ? _e : []), _j = _h.next(); !_j.done; _j = _h.next()) {
+            var entry = _j.value;
+            if (entry.returned)
+              give(entry.giver, entry.receiver, entry.returned);
+            give(entry.receiver, entry.giver, entry.card);
+          }
+        } catch (e_2_1) {
+          e_2 = { error: e_2_1 };
+        } finally {
+          try {
+            if (_j && !_j.done && (_c = _h.return)) _c.call(_h);
+          } finally {
+            if (e_2) throw e_2.error;
+          }
+        }
+        return hands.map(function(hand) {
+          return (0, cards_js_1.sorted)(hand, game.level);
+        });
+      }
+      function roundRecord(state) {
+        var e_3, _a;
+        var game = state.game;
+        var recorded = 0;
+        try {
+          for (var _b = __values(game.history), _c = _b.next(); !_c.done; _c = _b.next()) {
+            var turn = _c.value;
+            recorded += turn.cards.length;
+          }
+        } catch (e_3_1) {
+          e_3 = { error: e_3_1 };
+        } finally {
+          try {
+            if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
+          } finally {
+            if (e_3) throw e_3.error;
+          }
+        }
+        var complete = recorded === game.played.length;
+        return {
+          format: 1,
+          ruleVersion: rules_js_1.RULE_VERSION,
+          roundId: game.roundId,
+          round: state.round,
+          difficulty: state.difficulty,
+          level: game.level,
+          levels: state.result ? state.result.before : __spreadArray([], __read(state.levels), false),
+          complete: complete,
+          deal: complete ? dealt(game) : null,
+          tribute: game.tribute ? game.tribute.entries : [],
+          turns: game.history,
+          hands: game.hands,
+          result: game.result
         };
       }
       function needsBot(state) {
@@ -1409,10 +1926,10 @@ var GuandanOffline = (function() {
             return preferred.ids.includes(c.id);
           });
         };
-        options.sort(function(a, b) {
-          return Number(preferredOption(b)) - Number(preferredOption(a));
-        });
-        var selected = options[cursor % options.length];
+        var ordered = __spreadArray(__spreadArray([], __read(options.filter(preferredOption)), false), __read(options.filter(function(p) {
+          return !preferredOption(p);
+        })), false);
+        var selected = ordered[cursor % ordered.length];
         return selected ? { ids: selected.cards.map(function(c) {
           return c.id;
         }), patternId: selected.pattern.id, total: options.length } : { ids: null, total: 0 };
@@ -1465,6 +1982,8 @@ var GuandanOffline = (function() {
               throw new game_js_1.RuleError("STATE", "\u7EC3\u4E60\u8FDB\u5EA6\u4E0D\u5B8C\u6574\uFF0C\u8BF7\u91CD\u65B0\u5F00\u59CB");
             (0, game_js_1.assertConservation)(state.game);
             state.difficulty = (0, policy_js_1.difficulty)(state.difficulty);
+            if (!state.game.history)
+              state.game.history = [];
             if (input.op === "action")
               action(state, input.action);
             else if (input.op === "tick") {
@@ -1475,7 +1994,7 @@ var GuandanOffline = (function() {
                   (0, game_js_1.returnCard)(state.game, seat, d.ids[0]);
                   state.notice = "\u7535\u8111\u5DF2\u8FD8\u724C";
                 } else {
-                  var p = (0, game_js_1.move)(state.game, seat, d.ids, d.patternId);
+                  var p = (0, game_js_1.move)(state.game, seat, d.ids, d.patternId, true);
                   state.notice = (seat === 0 ? state.name : "\u7535\u8111" + (seat + 1)) + (p ? "\u51FA\u4E86" + p.pattern.name : "\u4E0D\u8981");
                 }
                 state.version++;
@@ -1488,6 +2007,8 @@ var GuandanOffline = (function() {
             Object.assign(result, hint(state, Math.max(0, Number(input.cursor) || 0)));
           if (input.op === "preview")
             Object.assign(result, preview(state, (_b = input.ids) !== null && _b !== void 0 ? _b : []));
+          if (input.op === "record")
+            result.record = roundRecord(state);
           return JSON.stringify(result);
         } catch (error) {
           return JSON.stringify({ error: error instanceof Error ? error.message : "\u7EC3\u4E60\u6682\u65F6\u672A\u80FD\u5904\u7406", code: error instanceof game_js_1.RuleError ? error.code : "STATE" });

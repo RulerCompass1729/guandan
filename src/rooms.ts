@@ -254,6 +254,7 @@ export class Rooms {
       hand: self >= 0 && game ? sorted(game.hands[self], game.level) : [], levels: [...room.levels],
       level: game?.level ?? 2, round: room.round, roundId: game?.roundId ?? null,
       turn: game?.turn ?? -1, last: game?.last ?? null, displays: game?.displays ?? [null, null, null, null],
+      history: game?.history ?? [],
       result: room.result, notice: room.notice,
       returnIds: game && room.stage === 'tribute' && game.tribute?.entries.some(e => e.receiver === self && !e.returned) ? returnable(game.hands[self], game.level).map(c => c.id) : [],
       tribute: game?.tribute?.entries.map(e => ({ giver: e.giver, receiver: e.receiver, card: e.card, done: e.returned !== null })) ?? []
@@ -279,7 +280,8 @@ export class Rooms {
     const epoch = player!.epoch, version = room.version;
     const observation: Observation = { seat, hand: structuredClone(game.hands[seat]), level: game.level,
       lead: game.last ? { seat: game.last.seat, pattern: structuredClone(game.last.pattern) } : null,
-      counts: game.hands.map(h => h.length), finished: [...game.finish], returning: room.stage === 'tribute', difficulty: room.difficulty };
+      counts: game.hands.map(h => h.length), finished: [...game.finish], returning: room.stage === 'tribute', difficulty: room.difficulty,
+      played: structuredClone(game.played) };
     this.options.audit?.({ type: 'ai_input', room: room.code, seat, version, observation });
     let decision: Decision;
     try { decision = await this.bots.choose(key, observation); }
@@ -296,7 +298,7 @@ export class Rooms {
         returnCard(game, seat, decision.ids![0]);
         if (game.tribute!.entries.every(e => e.returned)) { room.stage = 'playing'; room.notice = '贡还完成，开始出牌'; }
       } else {
-        move(game, seat, decision.ids, decision.patternId); room.notice = `${player!.name}${decision.ids ? '出牌' : '不要'}`;
+        move(game, seat, decision.ids, decision.patternId, true); room.notice = `${player!.name}${decision.ids ? '出牌' : '不要'}`;
         this.complete(room);
       }
       assertConservation(game); room.version++; room.updatedAt = Date.now(); this.store.save(room);

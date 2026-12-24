@@ -42,10 +42,76 @@ public final class GameClient {
     private PracticeEngine engine;
     private String localState;
     private int reconnectCount;
+    private final RoundLog roundLog;
+    private volatile int botDelayMs = 1500;
+    private volatile boolean paused;
 
     public GameClient(Context context, Listener listener) {
         this.context = context.getApplicationContext(); this.listener = listener;
         prefs = this.context.getSharedPreferences("seat", Context.MODE_PRIVATE);
+        // App-owned external storage needs no permission and can be copied off with adb.
+        java.io.File shared = this.context.getExternalFilesDir("rounds");
+        roundLog = new RoundLog(shared != null ? shared : new java.io.File(this.context.getFilesDir(), "rounds"));
+    }
+    /** Pause before each computer action in practice; an online table follows its server. */
+    public void setBotDelay(int milliseconds) {
+        botDelayMs = Math.max(200, Math.min(5000, milliseconds));
+    }
+    /** While paused the computers in practice wait, so the play record can be read in peace. */
+    public void setPaused(boolean value) {
+        if (paused == value) return;
+        paused = value;
+        if (value || closed) return;
+        try {
+            executor.execute(() -> {
+                try {
+                    if (active && practice && localState != null) applyPractice(localRequest("view", null), false);
+                } catch (Exception e) {
+                    tell("练习暂时没能继续，请点重新连接");
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException closing) {
+            // The activity is going away; nothing is left to resume.
+        }
+    }
+    public int savedRounds() {
+        return roundLog.count();
+    }
+    public String roundsPath() {
+        return roundLog.directory().getAbsolutePath();
+    }
+    public void exportRounds(android.net.Uri target, Consumer<String> done) {
+        executor.execute(() -> {
+            String outcome;
+            try (OutputStream out = context.getContentResolver().openOutputStream(target)) {
+                if (out == null) throw new IOException("无法写入所选位置");
+                outcome = "已导出 " + roundLog.export(out) + " 副牌局记录";
+            } catch (Exception e) {
+                outcome = "导出未完成：" + e.getMessage();
+            }
+            final String text = outcome;
+            main.post(() -> { if (!closed) done.accept(text); });
+        });
+    }
+    /** Saves a practice round once, when it ends or when an unfinished one is left. A failure never stops play. */
+    private void recordRound(boolean leaving) {
+        try {
+            JSONObject current = view;
+            if (current == null || localState == null) return;
+            String stage = current.optString("stage");
+            String roundId = current.optString("roundId");
+            boolean ended = "roundOver".equals(stage) || "matchOver".equals(stage);
+            JSONArray history = current.optJSONArray("history");
+            boolean started = history != null && history.length() > 0;
+            if (!ended && !(leaving && started)) return;
+            if (roundId.isEmpty() || roundLog.has(roundId)) return;
+            JSONObject record = localRequest("record", null).getJSONObject("record");
+            String savedAt = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", java.util.Locale.ROOT).format(new java.util.Date());
+            record.put("app", BuildConfig.VERSION_NAME).put("savedAt", savedAt);
+            roundLog.save(roundId, record.toString());
+        } catch (Exception e) {
+            message = "这副牌的记录未能保存：" + e.getMessage();
+        }
     }
     public JSONObject view() { return view; }
     public boolean connected() { return connected; }
@@ -177,12 +243,13 @@ public final class GameClient {
     private void applyPractice(JSONObject response, boolean save) throws Exception {
         String next = response.getJSONObject("state").toString();
         if (save) persist(prefs.edit().putString("practiceState", next));
-        localState = next; view = response.getJSONObject("view"); connected = true; message = ""; notifyChanged();
+        localState = next; view = response.getJSONObject("view"); connected = true; message = "";
+        recordRound(false); notifyChanged();
         if (practiceTask != null) practiceTask.cancel(false);
-        if (active && response.optBoolean("needsBot")) practiceTask = executor.schedule(() -> {
-            try { if (active && practice) applyPractice(localRequest("tick", null), true); }
+        if (active && !paused && response.optBoolean("needsBot")) practiceTask = executor.schedule(() -> {
+            try { if (active && practice && !paused) applyPractice(localRequest("tick", null), true); }
             catch (Exception e) { tell("练习进度未保存，这手没有提交：" + e.getMessage()); }
-        }, 750, TimeUnit.MILLISECONDS);
+        }, botDelayMs, TimeUnit.MILLISECONDS);
     }
     public void submit(String type, JSONObject fields) {
         JSONObject snapshot = view;
@@ -190,7 +257,7 @@ public final class GameClient {
         busy = true; message = ""; notifyChanged();
         executor.execute(() -> {
             try {
-                if (practice && "leave".equals(type)) { clearSeat(); return; }
+                if (practice && "leave".equals(type)) { recordRound(true); clearSeat(); return; }
                 JSONObject action = fields == null ? new JSONObject() : parse(fields.toString());
                 action.put("type", type).put("actionId", UUID.randomUUID().toString()).put("expectedVersion", snapshot.getInt("version"))
                     .put("roundId", snapshot.opt("roundId"));

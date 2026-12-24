@@ -137,7 +137,10 @@ export function legalPlays(hand: Card[], level: number, lead: Pattern | null): P
   for (let start = 1; start <= 10; start++) for (const suit of SUITS) take(sequence(start, 5).map(rank => ({ rank, count: 1, suit })));
   if (!lead || lead.kind === 'pairs') for (let start = 1; start <= 12; start++) take(sequence(start, 3).map(rank => ({ rank, count: 2 })));
   if (!lead || lead.kind === 'steel') for (let start = 1; start <= 13; start++) take(sequence(start, 2).map(rank => ({ rank, count: 3 })));
-  return result.sort((a, b) => tier(a.pattern) - tier(b.pattern) || a.pattern.high - b.pattern.high || a.cards.length - b.cards.length);
+  // Ties fall back to generation order, so every JS engine returns the same list.
+  const order = new Map(result.map((play, index) => [play, index]));
+  return result.sort((a, b) => tier(a.pattern) - tier(b.pattern) || a.pattern.high - b.pattern.high ||
+    a.cards.length - b.cards.length || order.get(a)! - order.get(b)!);
 }
 
 export function returnable(hand: Card[], level: number): Card[] {

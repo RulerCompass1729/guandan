@@ -23,6 +23,7 @@ export class Store {
     return (this.db.prepare('SELECT state FROM rooms').all() as { state: string }[]).map(row => {
       const room: Room = JSON.parse(row.state);
       room.difficulty = difficulty(room.difficulty);
+      if (room.game && !room.game.history) room.game.history = [];
       room.seats.forEach(s => { if (s) s.connected = false; });
       return room;
     });

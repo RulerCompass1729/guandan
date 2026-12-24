@@ -4,6 +4,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync, mkdirSync, statSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { WebSocket } from 'ws';
+import { DatabaseSync } from 'node:sqlite';
 import { createApp, type AppOptions } from '../src/server.js';
 import { decide, type Observation, type Decision } from '../src/policy.js';
 import type { View, Action } from '../src/model.js';
@@ -137,9 +138,11 @@ test('AI uses actual worker and accepted actions match restricted observations',
   await until(() => trace.some(e => e.type === 'ai_accepted'));
   const input = trace.find(e => e.type === 'ai_input')!;
   const obs = input.observation as Observation;
-  assert.deepEqual(Object.keys(obs).sort(), ['counts', 'difficulty', 'finished', 'hand', 'lead', 'level', 'returning', 'seat']);
+  assert.deepEqual(Object.keys(obs).sort(), ['counts', 'difficulty', 'finished', 'hand', 'lead', 'level', 'played', 'returning', 'seat']);
   assert.equal(obs.difficulty, 'standard');
   assert.equal(obs.hand.length, 27); assert.equal('hands' in obs, false);
+  // Only cards already shown on the table: together with the held counts they make one 108-card deck.
+  assert.equal(obs.played!.length + obs.counts.reduce((n, x) => n + x, 0), 108);
   const accepted = trace.find(e => e.type === 'ai_accepted')!;
   assert.equal(accepted.inputVersion, input.version); assert.equal(accepted.seat, input.seat);
   const decision = accepted.decision as Decision;
@@ -255,10 +258,18 @@ for (const operation of ['create', 'join'] as const) test(`failed ${operation} p
 test('disconnect timer rolls back failed persistence and retries without an uncaught error', async t => {
   const trace: Record<string, unknown>[] = [];
   const env = await setup(t, { disconnectGrace: 20, botDelay: 1000, audit: event => trace.push(event) });
-  const credential = token(); await env.create(credential); await env.act(credential, 'start');
+  const credential = token(); await env.create(credential);
   const save = env.app.rooms.store.save.bind(env.app.rooms.store);
   let failOnce = true;
-  env.app.rooms.store.save = (room, receipt) => { if (failOnce) { failOnce = false; throw new Error('injected transient timer write failure'); } save(room, receipt); };
+  // Installed before start: the 20 ms grace can elapse before a slow start request returns.
+  env.app.rooms.store.save = (room, receipt) => {
+    if (failOnce && room.seats[0]?.auto) {
+      failOnce = false;
+      throw new Error('injected transient timer write failure');
+    }
+    save(room, receipt);
+  };
+  await env.act(credential, 'start');
   await pause(50);
   assert.equal((await env.session(credential)).seats[0].auto, false, 'failed write cannot grant unpersisted control');
   await until(async () => (await env.session(credential)).seats[0].auto);
@@ -268,4 +279,61 @@ test('disconnect timer rolls back failed persistence and retries without an unca
 test('persisted private hands and SQLite sidecars are accessible only to the server user', async t => {
   const env = await setup(t); await env.create(token());
   for (const suffix of ['', '-wal', '-shm']) assert.equal(statSync(join(env.directory, 'state.sqlite' + suffix)).mode & 0o777, 0o600);
+});
+
+test('every seat sees the same public history, with computer actions marked', async t => {
+  const env = await setup(t), human = token(), friend = token();
+  const table = await env.create(human);
+  assert.equal((await env.call(`/api/rooms/${table.code}/join`, friend, { name: '牌友乙' })).status, 200);
+  assert.equal((await env.act(human, 'start')).status, 200);
+  const opening = await env.session(human);
+  assert.deepEqual(opening.history, []);
+  assert.equal((await env.act(human, 'play', { ids: [opening.hand[0].id] })).status, 200);
+  assert.equal((await env.session(friend)).self, 1);
+  assert.equal((await env.act(friend, 'pass')).status, 200);
+  await until(async () => (await env.session(human)).history.length >= 4);
+  const mine = await env.session(human);
+  const theirs = await env.session(friend);
+  assert.deepEqual(theirs.history.slice(0, mine.history.length), mine.history);
+  const lead = mine.history[0];
+  assert.equal(lead.seat, 0);
+  assert.equal(lead.trick, 1);
+  assert.equal(lead.auto, undefined);
+  assert.deepEqual(lead.cards, [opening.hand[0]]);
+  for (const turn of mine.history) {
+    const computer = mine.seats[turn.seat].kind === 'ai';
+    assert.equal(turn.auto === true, computer);
+  }
+});
+test('a room saved before history existed loads and records from its next action', async t => {
+  const env = await setup(t), tokens = [token(), token(), token(), token()];
+  const first = await env.create(tokens[0]);
+  for (const credential of tokens.slice(1)) await env.call(`/api/rooms/${first.code}/join`, credential, {});
+  await env.act(tokens[0], 'start');
+  const before = await env.session(tokens[0]);
+  assert.equal((await env.act(tokens[0], 'play', { ids: [before.hand[0].id] })).status, 200);
+  await env.close();
+  const path = join(env.directory, 'state.sqlite');
+  const db = new DatabaseSync(path);
+  const saved = JSON.parse((db.prepare('SELECT state FROM rooms WHERE code=?').get(first.code) as { state: string }).state);
+  assert.equal(saved.game.history.length, 1);
+  delete saved.game.history;
+  db.prepare('UPDATE rooms SET state=? WHERE code=?').run(JSON.stringify(saved), first.code);
+  db.close();
+  const restored = createApp({ dbPath: path, port: 0, disconnectGrace: 60_000 });
+  const port = await restored.listen();
+  t.after(() => restored.close());
+  const read = async (credential: string): Promise<View> => {
+    const response = await fetch(`http://127.0.0.1:${port}/api/session`, { headers: { Authorization: 'Bearer ' + credential } });
+    return (await response.json()).view;
+  };
+  const loaded = await read(tokens[1]);
+  assert.deepEqual(loaded.history, []);
+  assert.equal(loaded.turn, 1);
+  const pass = await fetch(`http://127.0.0.1:${port}/api/rooms/${first.code}/action`, { method: 'POST',
+    headers: { Authorization: 'Bearer ' + tokens[1], 'Content-Type': 'application/json' },
+    body: JSON.stringify({ type: 'pass', actionId: randomUUID(), expectedVersion: loaded.version, roundId: loaded.roundId }) });
+  assert.equal(pass.status, 200);
+  const after = await read(tokens[1]);
+  assert.deepEqual(after.history, [{ seat: 1, trick: 0, cards: [], pattern: null }]);
 });

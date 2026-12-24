@@ -3,6 +3,8 @@ import { type Pattern, beats, classify, returnable } from './rules.js';
 
 export interface Played { seat: number; cards: Card[]; pattern: Pattern; }
 export type Display = Played | { seat: number; pass: true } | null;
+/** One table action in order; a null pattern is a pass. Trick 0 was already open when recording began. */
+export interface Turn { seat: number; trick: number; cards: Card[]; pattern: Pattern | null; auto?: boolean; }
 export interface RoundResult { order: number[]; winner: number; upgrade: number; doubleDown: boolean; }
 export interface Exchange { giver: number; receiver: number; card: Card; returned: Card | null; }
 export interface Tribute { entries: Exchange[]; leader: number; note: string; }
@@ -10,6 +12,7 @@ export interface Game {
   roundId: string; level: number; hands: Card[][]; turn: number; last: Played | null;
   responders: number[]; finish: number[]; played: Card[]; displays: Display[];
   ply: number; result: RoundResult | null; tribute: Tribute | null;
+  history: Turn[];
 }
 export class RuleError extends Error {
   constructor(public code: string, message: string) { super(message); }
@@ -22,7 +25,7 @@ export function newGame(level: number, random: () => number, first: number, roun
   const hands: Card[][] = [[], [], [], []];
   cards.forEach((card, i) => hands[i % 4].push(card));
   return { roundId, level, hands, turn: first, last: null, responders: [], finish: [], played: [],
-    displays: [null, null, null, null], ply: 0, result: null, tribute: null };
+    displays: [null, null, null, null], ply: 0, result: null, tribute: null, history: [] };
 }
 function nextSeats(game: Game, from: number): number[] {
   return [1, 2, 3].map(n => (from + n) % 4).filter(s => game.hands[s].length > 0);
@@ -48,11 +51,22 @@ function conclude(game: Game): boolean {
   game.turn = -1; game.responders = [];
   return true;
 }
-export function move(game: Game, seat: number, ids: number[] | null, declaration?: string): Played | null {
+function record(game: Game, seat: number, cards: Card[], pattern: Pattern | null, auto: boolean): void {
+  const previous = game.history[game.history.length - 1];
+  const opensTrick = game.last === null;
+  let trick = previous ? previous.trick : 0;
+  if (opensTrick) trick++;
+  const turn: Turn = { seat, trick, cards, pattern };
+  if (auto) turn.auto = true;
+  game.history.push(turn);
+}
+/** auto marks an action chosen by the computer, for the round record. */
+export function move(game: Game, seat: number, ids: number[] | null, declaration?: string, auto = false): Played | null {
   if (game.result || game.tribute?.entries.some(x => !x.returned)) throw new RuleError('PHASE', '现在还不能出牌');
   if (game.turn !== seat || !game.hands[seat]?.length) throw new RuleError('TURN', '还没轮到你，请稍等');
   if (ids === null) {
     if (!game.last) throw new RuleError('MUST_LEAD', '这一手由你先出，不能不要');
+    record(game, seat, [], null, auto);
     game.displays[seat] = { seat, pass: true };
     game.responders.shift();
     game.ply++;
@@ -73,6 +87,7 @@ export function move(game: Game, seat: number, ids: number[] | null, declaration
   if (!p) throw new RuleError('DECLARATION', declaration ? '配牌解释已变化，请重新确认' : '这手牌压不过，请重选或点不要');
   if (!beats(p, game.last?.pattern ?? null)) throw new RuleError('TOO_SMALL', '这手牌压不过，请重选或点不要');
   const played: Played = { seat, cards: ordered(cards as Card[], p, game.level), pattern: p };
+  record(game, seat, played.cards, p, auto);
   game.hands[seat] = game.hands[seat].filter(c => !ids.includes(c.id));
   game.played.push(...played.cards); game.last = played; game.displays[seat] = played;
   if (!game.hands[seat].length) game.finish.push(seat);

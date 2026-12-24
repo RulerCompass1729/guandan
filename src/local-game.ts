@@ -1,8 +1,8 @@
 /** Local practice adapter. The rules and policy are the same modules as the server. */
 import { seeded, sorted, type Card } from './cards.js';
-import { newGame, move, prepareTribute, returnCard, advance, assertConservation, RuleError, type Game } from './game.js';
+import { newGame, move, prepareTribute, returnCard, advance, assertConservation, RuleError, type Game, type Exchange, type RoundResult, type Turn } from './game.js';
 import { RULE_VERSION, classify, beats, legalPlays, returnable } from './rules.js';
-import { decide, difficulty, isDifficulty, type Decision, type Difficulty } from './policy.js';
+import { decide, difficulty, isDifficulty, type Decision, type Difficulty, type Observation } from './policy.js';
 import type { Action, View, Result, Stage, Preview } from './model.js';
 
 interface LocalState {
@@ -38,15 +38,52 @@ function view(state: LocalState): View {
       kind: index === 0 ? 'human' : 'ai', connected: true, auto: index === 0 ? state.auto : false,
       count: g.hands[index].length, finish: positions.includes(index) ? g.result?.doubleDown && positions.indexOf(index) >= 2 ? 5 : positions.indexOf(index) + 1 : null })),
     hand: sorted(g.hands[0], g.level), levels: [...state.levels], level: g.level,
-    round: state.round, roundId: g.roundId, turn: g.turn, last: g.last, displays: g.displays,
+    round: state.round, roundId: g.roundId, turn: g.turn, last: g.last, displays: g.displays, history: g.history,
     result: state.result, notice: state.notice,
     returnIds: state.stage === 'tribute' && g.tribute?.entries.some(e => e.receiver === 0 && !e.returned) ? returnable(g.hands[0], g.level).map(c => c.id) : [],
     tribute: g.tribute?.entries.map(e => ({ giver: e.giver, receiver: e.receiver, card: e.card, done: e.returned !== null })) ?? [] };
 }
-function observation(state: LocalState, seat: number, returning: boolean) {
-  const g = state.game;
+/** What one seat may know when it decides; the replay tool rebuilds the same input. */
+export function observe(g: Game, seat: number, returning: boolean, level: Difficulty): Observation {
   return { seat, hand: g.hands[seat], level: g.level, lead: g.last ? { seat: g.last.seat, pattern: g.last.pattern } : null,
-    counts: g.hands.map(h => h.length), finished: g.finish, returning, difficulty: state.difficulty };
+    counts: g.hands.map(h => h.length), finished: g.finish, returning, difficulty: level, played: g.played };
+}
+function observation(state: LocalState, seat: number, returning: boolean): Observation {
+  return observe(state.game, seat, returning, state.difficulty);
+}
+/** One round as it was played: enough to replay every action offline. No player name is kept. */
+export interface RoundRecord {
+  format: 1; ruleVersion: string; roundId: string; round: number; difficulty: Difficulty;
+  level: number; levels: number[];
+  /** False when the round began before history existed; the deal is then unknown. */
+  complete: boolean;
+  deal: Card[][] | null; tribute: Exchange[]; turns: Turn[]; hands: Card[][]; result: RoundResult | null;
+}
+/** Rebuilds the hands as dealt by undoing every play and the tribute exchange. */
+function dealt(game: Game): Card[][] {
+  const hands = game.hands.map(hand => [...hand]);
+  for (const turn of game.history) hands[turn.seat].push(...turn.cards);
+  const give = (from: number, to: number, card: Card): void => {
+    hands[from] = hands[from].filter(c => c.id !== card.id);
+    hands[to].push(card);
+  };
+  for (const entry of game.tribute?.entries ?? []) {
+    if (entry.returned) give(entry.giver, entry.receiver, entry.returned);
+    give(entry.receiver, entry.giver, entry.card);
+  }
+  return hands.map(hand => sorted(hand, game.level));
+}
+function roundRecord(state: LocalState): RoundRecord {
+  const game = state.game;
+  let recorded = 0;
+  for (const turn of game.history) recorded += turn.cards.length;
+  const complete = recorded === game.played.length;
+  return {
+    format: 1, ruleVersion: RULE_VERSION, roundId: game.roundId, round: state.round, difficulty: state.difficulty,
+    level: game.level, levels: state.result ? state.result.before : [...state.levels], complete,
+    deal: complete ? dealt(game) : null, tribute: game.tribute ? game.tribute.entries : [],
+    turns: game.history, hands: game.hands, result: game.result,
+  };
 }
 function needsBot(state: LocalState): number | null {
   if (state.stage === 'tribute') return state.game.tribute!.entries.find(e => !e.returned && (e.receiver !== 0 || state.auto))?.receiver ?? null;
@@ -89,8 +126,9 @@ function hint(state: LocalState, cursor: number): Decision & { total: number } {
   if (state.stage !== 'playing' || g.turn !== 0) throw new RuleError('TURN', '还没轮到你，请稍等');
   const options = legalPlays(g.hands[0], g.level, g.last?.pattern ?? null), preferred = decide({ ...observation(state, 0, false), difficulty: 'standard' });
   const preferredOption = (p: typeof options[number]) => p.pattern.id === preferred.patternId && p.cards.length === preferred.ids?.length && p.cards.every(c => preferred.ids!.includes(c.id));
-  options.sort((a, b) => Number(preferredOption(b)) - Number(preferredOption(a)));
-  const selected = options[cursor % options.length];
+  // Preferred first, the rest in rule order. A comparator with ties is not stable on every engine.
+  const ordered = [...options.filter(preferredOption), ...options.filter(p => !preferredOption(p))];
+  const selected = ordered[cursor % ordered.length];
   return selected ? { ids: selected.cards.map(c => c.id), patternId: selected.pattern.id, total: options.length } : { ids: null, total: 0 };
 }
 function preview(state: LocalState, ids: number[]): Preview {
@@ -116,13 +154,14 @@ export function dispatch(json: string): string {
       if (!state?.game || state.game.hands?.length !== 4 || !Number.isSafeInteger(state.version)) throw new RuleError('STATE', '练习进度不完整，请重新开始');
       assertConservation(state.game);
       state.difficulty = difficulty(state.difficulty);
+      if (!state.game.history) state.game.history = [];
       if (input.op === 'action') action(state, input.action);
       else if (input.op === 'tick') {
         const seat = needsBot(state);
         if (seat !== null) {
           const d = decide(observation(state, seat, state.stage === 'tribute'));
           if (state.stage === 'tribute') { returnCard(state.game, seat, d.ids![0]); state.notice = '电脑已还牌'; }
-          else { const p = move(state.game, seat, d.ids, d.patternId); state.notice = (seat === 0 ? state.name : '电脑' + (seat + 1)) + (p ? '出了' + p.pattern.name : '不要'); }
+          else { const p = move(state.game, seat, d.ids, d.patternId, true); state.notice = (seat === 0 ? state.name : '电脑' + (seat + 1)) + (p ? '出了' + p.pattern.name : '不要'); }
           state.version++; finish(state);
         }
       }
@@ -130,6 +169,7 @@ export function dispatch(json: string): string {
     const result: Record<string, unknown> = { state, view: view(state), needsBot: needsBot(state) !== null };
     if (input.op === 'hint') Object.assign(result, hint(state, Math.max(0, Number(input.cursor) || 0)));
     if (input.op === 'preview') Object.assign(result, preview(state, input.ids ?? []));
+    if (input.op === 'record') result.record = roundRecord(state);
     return JSON.stringify(result);
   } catch (error) {
     return JSON.stringify({ error: error instanceof Error ? error.message : '练习暂时未能处理', code: error instanceof RuleError ? error.code : 'STATE' });
